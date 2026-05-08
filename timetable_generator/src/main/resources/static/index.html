@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Timetable Generator</title>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: Arial, Helvetica, sans-serif;
+      --ink: #182026;
+      --muted: #5b6870;
+      --line: #cfd8dc;
+      --surface: #f6f8f9;
+      --accent: #0f766e;
+      --accent-2: #b42318;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: var(--ink); background: #ffffff; }
+    main { max-width: 1180px; margin: 0 auto; padding: 28px 18px 48px; }
+    h1 { margin: 0 0 6px; font-size: 32px; }
+    p { color: var(--muted); line-height: 1.5; }
+    button { border: 0; border-radius: 8px; padding: 10px 14px; background: var(--accent); color: white; font-weight: 700; cursor: pointer; }
+    button.secondary { background: #455a64; }
+    button.warn { background: var(--accent-2); }
+    textarea { width: 100%; min-height: 420px; border: 1px solid var(--line); border-radius: 8px; padding: 12px; font: 13px Consolas, monospace; resize: vertical; }
+    input { border: 1px solid var(--line); border-radius: 8px; padding: 10px; min-width: 180px; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 18px 0; }
+    .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+    .panel { border: 1px solid var(--line); border-radius: 8px; padding: 16px; background: var(--surface); }
+    .candidate { border: 1px solid var(--line); border-radius: 8px; margin: 12px 0; padding: 12px; background: white; }
+    .candidate h3 { margin: 0 0 8px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; background: white; }
+    th, td { border: 1px solid var(--line); padding: 8px; text-align: left; }
+    th { background: #eef3f4; }
+    code { overflow-wrap: anywhere; }
+    @media (max-width: 840px) { .grid { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <main id="root"></main>
+  <script>
+    const { useState } = React;
+
+    const sample = {
+      teachers: [
+        { id: "TCH-4421", name: "Dr. Anjali Mehta", subjectSkill: { ai: 9, ml: 9, python: 8 }, maxWeeklyLoad: 16 },
+        { id: "TCH-4422", name: "Prof. Rakesh Sharma", subjectSkill: { discrete_math: 9, linear_algebra: 8 }, maxWeeklyLoad: 16 },
+        { id: "TCH-4423", name: "Dr. Priya Singh", subjectSkill: { ai: 7, vlsi: 9, electronics: 8 }, maxWeeklyLoad: 14 },
+        { id: "TCH-4425", name: "Dr. Sunita Rao", subjectSkill: { communication: 9, writing: 9 }, maxWeeklyLoad: 12 }
+      ],
+      classes: [
+        {
+          id: "c1",
+          name: "CSE-3A",
+          freeLecturesPerWeek: 2,
+          requirements: [
+            { subjectId: "ai", classesPerWeek: 5, lab: false, continuousSlots: 1 },
+            { subjectId: "ml", classesPerWeek: 4, lab: false, continuousSlots: 1 },
+            { subjectId: "python_lab", classesPerWeek: 1, lab: true, continuousSlots: 2 },
+            { subjectId: "discrete_math", classesPerWeek: 3, lab: false, continuousSlots: 1 }
+          ]
+        },
+        {
+          id: "c2",
+          name: "CSE-3B",
+          freeLecturesPerWeek: 2,
+          requirements: [
+            { subjectId: "ai", classesPerWeek: 5, lab: false, continuousSlots: 1 },
+            { subjectId: "vlsi", classesPerWeek: 4, lab: false, continuousSlots: 1 },
+            { subjectId: "electronics", classesPerWeek: 3, lab: false, continuousSlots: 1 }
+          ]
+        }
+      ],
+      timeslots: Array.from({ length: 5 }).flatMap((_, d) =>
+        Array.from({ length: 6 }).map((__, i) => ({ id: `d${d + 1}s${i + 1}`, dayOfWeek: d + 1, indexInDay: i + 1 }))
+      )
+    };
+
+    function App() {
+      const [payload, setPayload] = useState(JSON.stringify(sample, null, 2));
+      const [result, setResult] = useState(null);
+      const [selected, setSelected] = useState("");
+      const [absent, setAbsent] = useState("t1");
+      const [notes, setNotes] = useState([]);
+      const [busy, setBusy] = useState(false);
+
+      async function postJson(url, body) {
+        const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+        if (!res.ok) throw new Error(await res.text());
+        return res.json();
+      }
+
+      async function generate() {
+        setBusy(true);
+        setNotes([]);
+        try {
+          const data = await postJson("/api/v1/timetables/generate", JSON.parse(payload));
+          setResult(data);
+          setSelected(data.candidates?.[0]?.id || "");
+        } catch (err) {
+          setNotes([err.message]);
+        } finally {
+          setBusy(false);
+        }
+      }
+
+      async function substitute() {
+        if (!selected) return;
+        setBusy(true);
+        try {
+          const body = { timetableId: selected, absentTeacherId: absent, teachers: JSON.parse(payload).teachers };
+          const data = await postJson("/api/v1/substitutions/absent", body);
+          setNotes(data.notes);
+          setResult({ candidates: [{ id: data.timetableId, score: 0, assignments: data.updatedAssignments, scheduledLectures: data.updatedAssignments.length, unscheduledLectures: 0 }] });
+        } catch (err) {
+          setNotes([err.message]);
+        } finally {
+          setBusy(false);
+        }
+      }
+
+      const candidates = result?.candidates || [];
+      const active = candidates.find(c => c.id === selected) || candidates[0];
+
+      return React.createElement(React.Fragment, null,
+        React.createElement("h1", null, "Timetable Generator"),
+        React.createElement("p", null, "Generate three ranked timetables in parallel, keep labs continuous, reserve free lectures, balance teacher load, and substitute absent teachers by subject rating."),
+        React.createElement("div", { className: "toolbar" },
+          React.createElement("button", { onClick: generate, disabled: busy }, busy ? "Working..." : "Generate 3 timetables"),
+          React.createElement("input", { value: absent, onChange: e => setAbsent(e.target.value), placeholder: "Absent teacher id" }),
+          React.createElement("button", { className: "secondary", onClick: substitute, disabled: busy || !selected }, "Apply substitution"),
+          React.createElement("button", { className: "warn", onClick: () => { setPayload(JSON.stringify(sample, null, 2)); setResult(null); setNotes([]); } }, "Reset sample")
+        ),
+        React.createElement("div", { className: "grid" },
+          React.createElement("section", null,
+            React.createElement("h2", null, "Input JSON"),
+            React.createElement("textarea", { value: payload, onChange: e => setPayload(e.target.value), spellCheck: "false" })
+          ),
+          React.createElement("section", null,
+            React.createElement("h2", null, "Candidates"),
+            candidates.map((c, idx) => React.createElement("div", { className: "candidate", key: c.id },
+              React.createElement("h3", null, `Rank ${idx + 1}: ${Math.round(c.score * 100) / 100}`),
+              React.createElement("p", null, React.createElement("code", null, c.id), ` | scheduled ${c.scheduledLectures} | unscheduled ${c.unscheduledLectures}`),
+              React.createElement("button", { className: "secondary", onClick: () => setSelected(c.id) }, "View")
+            )),
+            notes.length > 0 && React.createElement("div", { className: "panel" }, notes.map(n => React.createElement("p", { key: n }, n))),
+            active && React.createElement("table", null,
+              React.createElement("thead", null, React.createElement("tr", null, ["Class", "Subject", "Teacher", "Slot", "Lab", "Type"].map(h => React.createElement("th", { key: h }, h)))),
+              React.createElement("tbody", null, active.assignments.slice(0, 200).map((a, i) => React.createElement("tr", { key: i },
+                React.createElement("td", null, a.classId),
+                React.createElement("td", null, a.subjectId),
+                React.createElement("td", null, a.teacherId),
+                React.createElement("td", null, a.timeslotId),
+                React.createElement("td", null, a.lab ? "yes" : "no"),
+                React.createElement("td", null, a.assignmentType || "REGULAR")
+              )))
+            )
+          )
+        )
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById("root")).render(React.createElement(App));
+  </script>
+</body>
+</html>
